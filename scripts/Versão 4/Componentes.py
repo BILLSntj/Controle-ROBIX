@@ -5,69 +5,64 @@ import comunicacao as com
 cor_fundo = "#020817"
 cor_texto = "white"
 
-class Slider:
+class SliderHorizontal:
+    """Slider horizontal com layout otimizado"""
     def __init__(self, frame_servo, servo, id_servo, from_, to):
         self.id_servo = id_servo
-
+        
+        # Frame principal para cada slider
         self.frame_slider = CTkFrame(frame_servo, fg_color=cor_fundo)
-        self.frame_slider.pack(side="left", expand=True, fill="both", padx=10, pady=10)
-
-        self.label = CTkLabel(self.frame_slider, text=servo,
-                              font=("Arial", 11, "bold"), text_color=cor_texto)
-        self.label.pack(side="top", pady=(10, 0))
-
-        self.label_valor = CTkLabel(self.frame_slider, text="90°", 
-                                   text_color=cor_texto, font=("Arial", 12))
-        self.label_valor.pack(side="top")
-
-        # Botão aumentar (velocidade normal)
-        self.Button_low_speed = CTkButton(self.frame_slider,
-                                         text="⇧⇧",
-                                         width=50,
-                                         height=30,
+        self.frame_slider.pack(fill="x", padx=5, pady=8)
+        
+        # Label do servo (nome)
+        self.label = CTkLabel(self.frame_slider, text=servo, font=("Arial", 10, "bold"),
+                             text_color=cor_texto, width=80)
+        self.label.pack(side="left", padx=1)
+        
+        # Botões e slider em um frame horizontal
+        f_controles = CTkFrame(self.frame_slider, fg_color=cor_fundo)
+        f_controles.pack(side="left", fill="x", expand=True, padx=5)
+        
+        # Botão diminuir rápido
+        self.Button_low_speed = CTkButton(f_controles, text="x5", width=35, height=25,
                                          command=lambda: self.ajustar_valor(3),
-                                         fg_color="#0005FF",
-                                         text_color=cor_texto)
-        self.Button_low_speed.pack(side="top", anchor="center", pady=2)
-
-        # Botão aumentar (velocidade lenta)
-        self.Button_low = CTkButton(self.frame_slider,
-                                   text="⇧",
-                                   width=50,
-                                   height=30,
+                                         fg_color="#0005FF", text_color=cor_texto,
+                                         font=("Arial", 9))
+        self.Button_low_speed.pack(side="left", padx=2)
+        
+        # Botão diminuir lento
+        self.Button_low = CTkButton(f_controles, text="x1", width=35, height=25,
                                    command=lambda: self.ajustar_valor(1),
-                                   fg_color="#0005FF",
-                                   text_color=cor_texto)
-        self.Button_low.pack(side="top", anchor="center", pady=2)
-
-        # Slider vertical
-        self.slider = CTkSlider(self.frame_slider,
-                               from_=from_,
-                               to=to,
-                               orientation="vertical",
+                                   fg_color="#0005FF", text_color=cor_texto,
+                                   font=("Arial", 9))
+        self.Button_low.pack(side="left", padx=2)
+        
+        # Slider horizontal
+        self.slider = CTkSlider(f_controles, from_=from_, to=to, width=100,
+                               orientation="horizontal", 
+                                button_hover_color=("#00ffff"), 
                                state="disabled")
         self.slider.set(90)
-        self.slider.pack(side="top", expand=True, fill="y", padx=10)
-
-        # Botão diminuir (velocidade lenta)
-        self.Button_hight = CTkButton(self.frame_slider,
-                                     text="⇩",
-                                     width=50,
-                                     height=30,
+        self.slider.pack(side="left", fill="x", expand=True, padx=5)
+        
+        # Botão aumentar lento
+        self.Button_hight = CTkButton(f_controles, text="x1", width=35, height=25,
                                      command=lambda: self.ajustar_valor(0),
-                                     fg_color="#0005FF",
-                                     text_color=cor_texto)
-        self.Button_hight.pack(side="top", anchor="center", pady=2)
-
-        # Botão diminuir (velocidade normal)
-        self.Button_hight_speed = CTkButton(self.frame_slider,
-                                           text="⇩⇩",
-                                           width=50,
-                                           height=30,
+                                     fg_color="#0005FF", text_color=cor_texto,
+                                     font=("Arial", 9))
+        self.Button_hight.pack(side="left", padx=2)
+        
+        # Botão aumentar rápido
+        self.Button_hight_speed = CTkButton(f_controles, text="x5", width=35, height=25,
                                            command=lambda: self.ajustar_valor(2),
-                                           fg_color="#0005FF",
-                                           text_color=cor_texto)
-        self.Button_hight_speed.pack(side="top", anchor="center", pady=2)
+                                           fg_color="#0005FF", text_color=cor_texto,
+                                           font=("Arial", 9))
+        self.Button_hight_speed.pack(side="left", padx=2)
+        
+        # Valor do slider
+        self.label_valor = CTkLabel(self.frame_slider, text="90°", text_color=cor_texto,
+                                   font=("Arial", 10, "bold"), width=50)
+        self.label_valor.pack(side="right", padx=10)
 
     def atualizar_label_valor(self, valor):
         """Atualiza o valor exibido e envia comando serial"""
@@ -78,14 +73,16 @@ class Slider:
         """Ajusta o valor do slider baseado no tipo de botão"""
         valor_atual = int(self.slider.get())
         
-        if tipo == 0:  # Diminuir 1
-            novo_valor = valor_atual - 1
-        elif tipo == 1:  # Aumentar 1
+        if tipo == 0:  # Aumentar 1
             novo_valor = valor_atual + 1
-        elif tipo == 2:  # Diminuir 5
-            novo_valor = valor_atual - 5
-        elif tipo == 3:  # Aumentar 5
+        elif tipo == 1:  # Diminuir 1
+            novo_valor = valor_atual - 1
+        elif tipo == 2:  # Aumentar 5
             novo_valor = valor_atual + 5
+        elif tipo == 3:  # Diminuir 5
+            novo_valor = valor_atual - 5
+        else:
+            novo_valor = valor_atual
 
         if 0 <= novo_valor <= 180:
             self.slider.set(novo_valor)
@@ -102,20 +99,14 @@ class ToolTip:
     def show_tip(self, event=None):
         if self.tip_window or not self.texto:
             return
-        
         x = self.widget.winfo_rootx() + 25
         y = self.widget.winfo_rooty() + 20
-        
         self.tip_window = tw = ctk.CTkToplevel(self.widget)
         tw.wm_overrideredirect(True)
         tw.geometry(f"+{x}+{y}")
-        
-        label = CTkLabel(tw, text=self.texto, text_color="black",
-                        fg_color="#ffffe0")
-        label.pack(ipadx=5, ipady=5)
+        CTkLabel(tw, text=self.texto, text_color="black", fg_color="#ffffe0").pack(ipadx=5, ipady=5)
 
     def hide_tip(self, event=None):
-        tw = self.tip_window
-        self.tip_window = None
-        if tw:
-            tw.destroy()
+        if self.tip_window:
+            self.tip_window.destroy()
+            self.tip_window = None

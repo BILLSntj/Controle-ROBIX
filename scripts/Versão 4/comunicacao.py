@@ -54,12 +54,13 @@ def iniciar_verificacao(callback_erro):
 
 #Função para enviar o comando Serial para o Arduino, formatado em "id_servo:valor\n"
 def enviar_comando_serial(id_servo, valor):
-    comando = f"{id_servo},{valor}\n"
-    serial_connection.write(comando.encode())
-    
-    # BLOQUEIA até o Arduino responder "OK"
-    while True:
-        if serial_connection.in_waiting > 0:
-            resposta = serial_connection.readline().decode().strip()
-            if "OK" in resposta:
-                break
+    if serial_connection and serial_connection.is_open:
+        comando = f"{id_servo},{valor}\n"
+        serial_connection.write(comando.encode())
+        
+        # BLOQUEIA até o Arduino responder "OK"
+        while True:
+            if serial_connection.in_waiting > 0:
+                resposta = serial_connection.readline().decode().strip()
+                if "OK" in resposta:
+                    break

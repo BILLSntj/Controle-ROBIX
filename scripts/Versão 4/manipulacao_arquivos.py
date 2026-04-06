@@ -1,4 +1,5 @@
 import comunicacao as com
+import customtkinter as ctk
 from time import sleep
 from tkinter import filedialog, END
 import tkinter as tk
@@ -10,6 +11,7 @@ import ProgramacaoTXT as programa
 Sequencia_temporaria = {}
 count_passos = 0
 nome_arquivo = ""
+referencia_global_servos = {1: 90, 2: 90, 3: 90, 4: 90, 5: 90, 6: 90}
 
 # Função para ler um arquivo JSON de sequência e enviar os comandos seriais correspondentes para o Arduino, com tratamento de erros e mensagens informativas para o usuário
 def rodar_arquivo():
@@ -42,30 +44,37 @@ def rodar_arquivo():
 def abrir_arquivo_txt(campo_codigo, linhas_num):
     global nome_arquivo
     try:
-        # Abre uma caixa de diálogo para escolher o arquivo JSON de sequência a ser executado
-        caminho_arquivo = filedialog.askopenfilename(defaultextension="txt",
-                                                     filetypes=[("arquivo de Texto", "*.txt")],
-                                                     title="Abrir Sequência")
+        # 1. Caixa de diálogo (tkinter.filedialog ainda é o padrão usado com CTK)
+        caminho_arquivo = filedialog.askopenfilename(
+            defaultextension="txt",
+            filetypes=[("Arquivo de Texto", "*.txt")],
+            title="Abrir Sequência ROBIX"
+        )
         
         if not caminho_arquivo:
-            return
-        else:
-            nome_arquivo = os.path.basename(caminho_arquivo)
+            return None # Usuário cancelou
+            
+        nome_arquivo = os.path.basename(caminho_arquivo)
 
-        if com.serial_connection and com.serial_connection.is_open:
-            with open(caminho_arquivo, "r", encoding="utf-8") as f:
-                comandos = f.readlines()
+        # 2. Leitura do arquivo (Independente da Serial)
+        # É boa prática abrir o arquivo fora de condicionais de hardware
+        with open(caminho_arquivo, "r", encoding="utf-8") as f:
+            conteudo = f.read() # Lemos o texto completo de uma vez
 
-        campo_codigo.delete("1.0", tk.END)
+        # 3. Atualização dos Widgets CustomTkinter
+        # CTkTextbox usa índices similares ao tk.Text ("1.0", ctk.END)
+        campo_codigo.delete("1.0", ctk.END)
+        campo_codigo.insert("1.0", conteudo)
+        
+        # 4. Sincroniza a numeração de linhas
+        # Passamos para o seu módulo 'programa' processar a lógica
+        programa.atualizar_numeracao_linhas(campo_codigo, linhas_num)
 
-        for i, comando in enumerate(comandos):
-            campo_codigo.insert(f"{i+1}.0", comando)
-            programa.atualizar_numeracao_linhas(campo_codigo, linhas_num)
-
-        return ["Sucesso", "Arquivo aberto!"]
+        return ["Sucesso", f"Arquivo '{nome_arquivo}' carregado com sucesso!"]
         
     except Exception as e:
-        return ["Erro", str(e)]
+        # Se houver erro na leitura (ex: arquivo corrompido), evitamos o crash
+        return ["Erro", f"Falha ao ler arquivo: {str(e)}"]
 
 def salvar_arquivo(tipo_arquivo, campo_codigo):
     global count_passos
@@ -115,20 +124,28 @@ def salvar_arquivo(tipo_arquivo, campo_codigo):
             return ["Erro", f"Erro ao salvar arquivo: {str(e)}"]
         
 def adicionar_passo(servos_lista):
-    valores_servos = {}
+    global referencia_global_servos, count_passos
+    valores_alterados = {}
 
     if com.serial_connection and com.serial_connection.is_open:
-        global count_passos
-        count_passos += 1 # Conta cada passo
-        print("oi")
-        #Percorre a lista de servos e armazena os valores atuais em um dicionário
+        # Percorre os sliders físicos da interface
         for servo in servos_lista:
-          valores_servos[servo.id_servo] = servo.slider.get()
+            valor_atual = int(servo.slider.get())
+            
+            # COMPARAÇÃO CONTRA A MEMÓRIA GLOBAL (Independente de passos anteriores)
+            if valor_atual != referencia_global_servos[servo.id_servo]:
+                # Registra o novo valor
+                valores_alterados[servo.id_servo] = valor_atual
+                
+                # ATUALIZA A MEMÓRIA: Agora a nova referência "oficial" é esta
+                referencia_global_servos[servo.id_servo] = valor_atual
         
-        #Grava a sequência em um dicionário temporário
-        Sequencia_temporaria[f"Passo {count_passos}"] = valores_servos
+        # Só cria o passo se algum servo saiu da sua última posição "oficial"
+        if valores_alterados:
+            count_passos += 1
+            Sequencia_temporaria[f"Passo {count_passos}"] = valores_alterados
+            return ["Sucesso", f"Passo {count_passos}: {len(valores_alterados)} motor(es) atualizado(s)."]
+        else:
+            return ["Aviso", "Nenhum motor foi alterado em relação ao estado atual do robô."]
     else:
-        # Exibe uma caixa de aviso informando que não há conexão ativa para adicionar passos
-        #messagebox.showwarning("Aviso", "Nenhuma conexão ativa. Conecte-se a uma porta COM para adicionar passos.")
-        return ["Aviso", "Nenhuma conexão ativa. Conecte-se a uma porta COM para adicionar passos."]
-    
+        return ["Aviso", "Conecte a serial para gravar."]

@@ -1,3 +1,6 @@
-status_label = CTkLabel(frame_conexao, text=Status_sem_aba, font=("Arial", 10),fg_color=cor_fundo, 
-                        text_color="white")
-status_label.pack(side="right", padx=20)
+    except KeyError as e:
+                print(f"ERRO DE CHAVE na linha {cmd.get('linha')}: A chave {e} não existe no dicionário do comando!")
+                break # Para a execução pois o dicionário está mal formado
+            except Exception as e:
+                print(f"ERRO INESPERADO no comando {i}: {e}")
+                break

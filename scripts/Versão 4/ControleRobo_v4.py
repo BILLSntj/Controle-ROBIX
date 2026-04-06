@@ -1,6 +1,7 @@
 import customtkinter as ctk
 from customtkinter import CTkLabel, CTkButton, CTkFrame, CTkComboBox, CTkTabview, CTkTextbox, CTkScrollableFrame, CTkOptionMenu
 from tkinter import messagebox
+from braco_3d_canvas import DesenhoBraco3D
 import comunicacao as com
 import Componentes as comp
 import manipulacao_arquivos as manarq
@@ -24,11 +25,12 @@ ultimo_tipo_aba = None
 servos = []
 nomes = ["Tronco", "Ombro", "Cotovelo", "Punho V", "Punho R", "Garra"]
 
+
 # ========== Página Configurações ==========
 # Fonte
 font_button = ("Arial", 12, "bold")
 font_labelFrame = ("Arial", 10, "bold")
-font_button_conexao = ("Arial", 10, "bold")
+font_button_conexao = ("Arial", 12, "bold")
 
 # Status
 Status_sem_aba = ""
@@ -86,41 +88,59 @@ def alerta_desconexao():
     btn_conectar.configure(text="Conectar")
 
 def adicionar_passo():
+    """Gerencia o disparo da gravação e atualização da UI"""
     id_aba_selecionada = tabControl.get()
     
     if not id_aba_selecionada:
-        messagebox(title="Aviso", message="Selecione a aba manual para fazer a gravação.")
+        messagebox.showwarning(title="Aviso", message="Selecione a aba manual para gravar.")
         return
 
     dados = abas_controle.get(id_aba_selecionada)
 
-    if dados and dados["tipo"] == "slider":
+    if dados and dados.get("tipo") == "slider":
         servos_lista = dados["servos"]
-        preview_widget = dados["preview"]
         
+        # 1. Tenta gravar no dicionário (manarq agora filtra o que mudou)
+        # resultado será ["Sucesso", "Passo X gravado..."] ou ["Aviso", "..."]
         resultado = manarq.adicionar_passo(servos_lista)
-        disparar_gravacao_log()
-        btn_converter_txt_slider.configure(state="normal")
         
-        if resultado:
-            messagebox(title=resultado[0], message=resultado[1])
+        if resultado[0] == "Sucesso":
+            # 2. SÓ DISPARA O LOG se houve mudança real gravada
+            disparar_gravacao_log()
+            
+            # 3. Habilita o botão de converter, pois agora há dados úteis
+            btn_converter_txt_slider.configure(state="normal")
+            
+            # Feedback opcional (pode ser irritante se gravado muitas vezes)
+            # messagebox.showinfo(title=resultado[0], message=resultado[1])
+            print(f"LOG: {resultado[1]}") 
+        else:
+            # Se o manarq retornou "Aviso" (nada mudou), avisamos o usuário
+            messagebox.showwarning(title=resultado[0], message=resultado[1])
+            
     else:
-        messagebox(title="Aviso", message="A aba atual não permite gravação (mude para o modo Manual).")
+        messagebox.showwarning(title="Aviso", message="A aba atual não é o modo Manual.")
 
 def formata_dados_log(widget_alvo, valores_servos):
     try:
-        widget_alvo.configure(state="normal")
-
+        texto_acumulado = ""
         for id_servo, angulo in valores_servos.items():
-            comando_texto = f"move({id_servo},{angulo})\n"
-            widget_alvo.insert(ctk.END, comando_texto)
-            widget_alvo.insert(ctk.END, "sleep(1.0)\n")
+            texto_acumulado += f"move({id_servo}, {int(angulo)})\n"
         
-        widget_alvo.see(ctk.END)
-        widget_alvo.configure(state="disabled")
+        if texto_acumulado:
+            texto_acumulado += "sleep(1.0)\n" # Espera após os movimentos do clique
+            
+            # Função interna para injetar na UI com segurança
+            def atualizar_ui():
+                widget_alvo.configure(state="normal")
+                widget_alvo.insert(ctk.END, texto_acumulado)
+                widget_alvo.see(ctk.END)
+                widget_alvo.configure(state="disabled")
+            
+            root.after(0, atualizar_ui)
 
     except Exception as e:
-        print(f"Erro ao atualizar log da aba: {e}")
+        print(f"Erro ao atualizar log: {e}")
 
 def escrever_preview(widget_alvo, comando_texto):
     widget_alvo.configure(state="normal")
@@ -130,71 +150,108 @@ def escrever_preview(widget_alvo, comando_texto):
 
 def disparar_gravacao_log():
     id_aba_selecionada = tabControl.get()
-    
-    if not id_aba_selecionada:
-        return
-    
     dados = abas_controle.get(id_aba_selecionada)
     
     if dados and dados["tipo"] == "slider":
         widget_alvo = dados["preview"]
         
         try:
-            passo_nome = list(manarq.Sequencia_temporaria.keys())[-1]
-            valores = manarq.Sequencia_temporaria[passo_nome]
+            chaves = list(manarq.Sequencia_temporaria.keys())
+            if len(chaves) < 1: return
             
-            t = threading.Thread(target=formata_dados_log, args=(widget_alvo, valores), daemon=True)
-            t.start()
-        except IndexError:
-            print("Nenhuma sequência temporária encontrada para gravar no log.")
-    else:
-        print("Aba atual não possui campo de preview (não é modo slider).")
+            # 1. Pega o passo que acabamos de gravar
+            ultimo_passo_nome = chaves[-1]
+            valores_atuais = manarq.Sequencia_temporaria[ultimo_passo_nome]
+            
+            # 2. Lógica Diferencial: Se houver um passo anterior, comparamos
+            valores_para_log = {}
+            
+            if len(chaves) > 1:
+                penultimo_passo_nome = chaves[-2]
+                valores_anteriores = manarq.Sequencia_temporaria[penultimo_passo_nome]
+                
+                for id_servo, angulo in valores_atuais.items():
+                    # SÓ ADICIONA SE O VALOR FOR DIFERENTE DO ANTERIOR
+                    if angulo != valores_anteriores.get(id_servo):
+                        valores_para_log[id_servo] = angulo
+            else:
+                # Se for o primeiro passo da história, grava todos (ponto de partida)
+                valores_para_log = valores_atuais
+
+            # 3. Só dispara a thread se algo realmente mudou
+            if valores_para_log:
+                t = threading.Thread(target=formata_dados_log, 
+                                     args=(widget_alvo, valores_para_log), 
+                                     daemon=True)
+                t.start()
+            else:
+                print("Nenhuma alteração detectada nos servos. Log ignorado.")
+
+        except Exception as e:
+            print(f"Erro ao processar diferencial de log: {e}")
 
 def converter_slider_txt():
     id_aba_selecionada = tabControl.get()
-    
-    if not id_aba_selecionada:
-        messagebox(title="Conversão", message="Selecione uma aba de 'Instrução Manual' para converter.")
-        return
-    
     dados_origem = abas_controle.get(id_aba_selecionada)
 
-    if not dados_origem or dados_origem["tipo"] != "slider":
-        messagebox(title="Conversão", message="Selecione uma aba de 'Instrução Manual' para converter.")
+    # 1. Validações iniciais (Síncronas)
+    if not dados_origem or dados_origem.get("tipo") != "slider":
+        messagebox.showwarning("Conversão", "Selecione uma aba de Instrução Manual.")
         return
 
-    linhas_log = dados_origem["preview"].get("1.0", ctk.END).splitlines()
+    linhas_log = dados_origem["preview"].get("1.0", "end-1c").splitlines()
     linhas_limpas = [l for l in linhas_log if l.strip() and not l.startswith("---")]
     conteudo_final = "\n".join(linhas_limpas)
 
     if not conteudo_final.strip():
-        messagebox(title="Conversão", message="O log está vazio. Grave alguns passos antes de converter.")
+        messagebox.showwarning("Conversão", "O log está vazio.")
         return
 
+    # 2. Cria a nova aba (Isso leva alguns milissegundos)
     adicionar_aba("texto")
+    
+    # 3. AGENDAMENTO: Esperamos 100ms para o CTK terminar de criar a aba
+    # Passamos o conteúdo via argumento para a função interna
+    root.after(100, lambda: finalizar_conversao_aba(conteudo_final))
+
+def finalizar_conversao_aba(conteudo):
+    """Função executada após o delay para garantir que a aba existe"""
+    # Agora pegamos a aba que está focada (a nova que adicionar_aba acabou de criar)
     id_aba_destino = tabControl.get()
     dados_destino = abas_controle.get(id_aba_destino)
-    
-    widget_codigo = dados_destino["codigo"]
-    widget_linhas = dados_destino["linha_num"]
-    
-    widget_codigo.delete("1.0", ctk.END)
-    widget_codigo.insert("1.0", conteudo_final)
-    
-    programa.atualizar_numeracao_linhas(widget_codigo, widget_linhas)
-    messagebox(title="Conversão", message="Sequência convertida com sucesso em uma nova aba!")
+
+    if dados_destino and dados_destino.get("tipo") == "texto":
+        try:
+            widget_codigo = dados_destino["codigo"]
+            widget_linhas = dados_destino["linha_num"]
+
+            widget_codigo.delete("1.0", ctk.END)
+            widget_codigo.insert("1.0", conteudo)
+            
+            programa.atualizar_numeracao_linhas(widget_codigo, widget_linhas)
+            messagebox.showinfo("Conversão", "Sequência convertida com sucesso!")
+        except Exception as e:
+            print(f"Erro no agendamento: {e}")
+    else:
+        # Se ainda assim falhar, tentamos buscar a última aba da lista
+        lista_abas = tabControl._segmented_button._value_list
+        if lista_abas:
+            id_emergencia = lista_abas[-1]
+            tabControl.set(id_emergencia)
+            # Recursão simples com delay menor para tentar de novo
+            root.after(50, lambda: finalizar_conversao_aba(conteudo))
 
 def salvar_arquivo():
     id_aba_selecionada = tabControl.get()
     
     if not id_aba_selecionada:
-        messagebox(title="Aviso", message="Não há nenhuma aba aberta para salvar.")
+        messagebox.showwarning(title="Aviso", message="Não há nenhuma aba aberta para salvar.")
         return
 
     dados = abas_controle.get(id_aba_selecionada)
 
     if not dados:
-        messagebox(title="Aviso", message="Não há nenhuma aba aberta para salvar.")
+        messagebox.showwarning(title="Aviso", message="Não há nenhuma aba aberta para salvar.")
         return
 
     if dados["tipo"] == "slider":
@@ -211,13 +268,13 @@ def salvar_arquivo():
         mensagem = resultado[1]
 
         if tipo_status == "Erro":
-            messagebox(title=tipo_status, message=mensagem)
+            messagebox.showerror(title=tipo_status, message=mensagem)
         elif tipo_status == "Aviso":
-            messagebox(title=tipo_status, message=mensagem)
+            messagebox.showwarning(title=tipo_status, message=mensagem)
         elif tipo_status == "Sucesso":
             if dados["tipo"] == "slider":
                 btn_converter_txt_slider.configure(state="disabled")
-            messagebox(title=tipo_status, message=mensagem)
+            messagebox.showinfo(title=tipo_status, message=mensagem)
 
 def rodar_arquivo():
     resultado = manarq.rodar_arquivo()
@@ -232,33 +289,59 @@ def rodar_arquivo():
             messagebox(title=tipo, message=message)
 
 def exibir_abrir_arquivo():
+    # 1. Cria a aba (que agora é assíncrona)
     adicionar_aba("texto")
-    id_aba_atual = tabControl.get()
+    
+    # 2. Em vez de tentar ler os dados agora, agendamos a leitura
+    # para depois que o 'montar_conteudo_aba' terminar (que leva 200ms)
+    root.after(250, _continuar_abertura_arquivo)
+
+def _continuar_abertura_arquivo():
+    id_aba_atual = tabControl.get() 
     dados = abas_controle.get(id_aba_atual)
     
-    widget_codigo = dados["codigo"]
-    widget_linhas = dados["linha_num"]
+    if dados:
+        widget_codigo = dados["codigo"]
+        widget_linhas = dados["linha_num"]
 
-    resultado = manarq.abrir_arquivo_txt(widget_codigo, widget_linhas)
+        resultado = manarq.abrir_arquivo_txt(widget_codigo, widget_linhas)
 
-    if resultado:
-        tipo = resultado[0]
-        message = resultado[1]
+        if resultado:
+            tipo, message = resultado[0], resultado[1]
 
-        if tipo == "Erro":
-            messagebox(title=tipo, message=message)
-            tabControl.delete(id_aba_atual)
-            del abas_controle[id_aba_atual]
-        elif tipo == "Sucesso":
-            tabControl.tab(id_aba_atual, text=f"{manarq.nome_arquivo} ")
-            status_label.configure(text="Modo: Editor de Texto")
-            messagebox(title=tipo, message=message)
+            if tipo == "Erro":
+                messagebox.showerror(tipo, message)
+                tabControl.delete(id_aba_atual)
+                if id_aba_atual in abas_controle:
+                    del abas_controle[id_aba_atual]
+            else:
+                # --- RENOMEAÇÃO OFICIAL DO CUSTOMTKINTER ---
+                novo_titulo = f"{manarq.nome_arquivo.split(".")[0]}"
+                
+                try:
+                    # 1. Renomeia a aba visualmente e internamente no TabView
+                    tabControl.rename(id_aba_atual, novo_titulo)
+                    
+                    # 2. Sincroniza seu dicionário de controle (ESSENCIAL)
+                    # Removemos a chave antiga e inserimos os dados na nova
+                    abas_controle[novo_titulo] = abas_controle.pop(id_aba_atual)
+                    
+                    # 3. Garante que a aba renomeada apareça como selecionada
+                    tabControl.set(novo_titulo)
+                    
+                except Exception as e:
+                    print(f"Erro ao usar rename: {e}")
+                
+                messagebox.showinfo(tipo, message)
+                status_label.configure(text=Status_script)
+    else:
+        print("Erro: Dados da aba não encontrados para abertura.")
 
 def acao_compilar():
     id_aba = tabControl.get()
     
     if not id_aba:
-        messagebox(title="Aviso", message="Nenhuma aba selecionada.")
+        messagebox.showerror(title="Aviso", message="Nenhuma aba selecionada.")
         return
     
     txt_widget = abas_controle[id_aba]["codigo"]
@@ -268,9 +351,9 @@ def acao_compilar():
     instrucao, status = programa.parser(tokens)
 
     if status == "Sucesso":
-        messagebox(title="Compilador ROBIX", message="Sucesso: Código pronto para execução!")
+        messagebox.showinfo(title="Compilador ROBIX", message="Sucesso: Código pronto para execução!")
     else:
-        messagebox(title="Erro de Compilação", message=status)
+        messagebox.showerror(title="Erro de Compilação", message=status)
 
 def loop_sequencia_txt_thread():
     global executando_loop_txt
@@ -278,7 +361,7 @@ def loop_sequencia_txt_thread():
         id_aba_string = tabControl.get()
         
         if not id_aba_string:
-            messagebox(title="Aviso", message="Selecione uma aba para executar.")
+            messagebox.showwarning(title="Aviso", message="Selecione uma aba para executar.")
             return
         
         dados = abas_controle.get(id_aba_string)
@@ -295,9 +378,9 @@ def loop_sequencia_txt_thread():
                 thread = threading.Thread(target=loop_sequencia_txt, args=(instrucoes,), daemon=True)
                 thread.start()
             else:
-                messagebox(title="Erro de sintaxe", message=status)
+                messagebox.showerror(title="Erro de sintaxe", message=status)
         else:
-            messagebox(title="Aviso", message="Selecione uma aba de Editor de Texto para o loop.")
+            messagebox.showwarning(title="Aviso", message="Selecione uma aba de Editor de Texto para o loop.")
     else:
         messagebox(title="Loop", message="A sequência já está em execução.")
 
@@ -310,7 +393,7 @@ def loop_sequencia_txt(lista_instrucoes):
                 sleep(1)
             else:
                 executando_loop_txt = False
-                root.after(0, lambda: messagebox(title="Aviso", message="Conexão serial perdida."))
+                root.after(0, lambda: messagebox.showwarning(title="Aviso", message="Conexão serial perdida."))
                 break
     except Exception as e:
         print(f"Erro no loop: {e}")
@@ -332,24 +415,44 @@ def executar_instrucoes(lista_instrucoes):
     global executando_loop_txt
 
     def rodar_lista(lista):
-        for cmd in lista:
+        if not lista:
+            return
+
+        for i, cmd in enumerate(lista):
             if not executando_loop_txt:
                 break
             
-            if cmd["tipo"] == "MOVE":
-                com.enviar_comando_serial(cmd["servo"], cmd["posicao"])
-            
-            elif cmd["tipo"] == "CALL":
-                nome = cmd["metodo"]
-                if nome in programa["metodos"]:
-                    rodar_lista(programa["metodos"][nome])
-                else:
-                    print(f"Erro: Método {nome} não definido.")
+            try:
+                tipo = cmd.get("tipo")
+                if tipo == "MOVE":
+                    # Verifique se os nomes das chaves ('servo' e 'posicao') 
+                    # são IGUAIS aos que você definiu no seu Parser!
+                    s = int(cmd["servo"])
+                    p = float(cmd["posicao"])
+                    
+                    # 1. Envia para o Robô Real
+                    if com.serial_connection and com.serial_connection.is_open:
+                        com.enviar_comando_serial(s, p)
 
-    rodar_lista(programa["principal"])
+                elif tipo == "SLEEP":
+                    time.sleep(cmd["tempo"])
+
+                elif tipo == "CALL":
+                    nome_f = cmd["nome"]
+                    if nome_f in lista_instrucoes["functions"]:
+                        rodar_lista(lista_instrucoes["functions"][nome_f])
+
+            except KeyError as e:
+                break # Para a execução pois o dicionário está mal formado
+            except Exception as e:
+                break
+
+    # Inicia a execução pelo bloco principal do dicionário recebido
+    if "principal" in lista_instrucoes and lista_instrucoes["principal"]:
+        rodar_lista(lista_instrucoes["principal"])
 
 def configurar_botoes_interface(estado):
-    botoes = [btn_salvar, btn_gravar, btn_rodar_arquivo, btn_abrir, menu_novo, btn_simular, btn_loop, btn_loop_txt]
+    botoes = [btn_salvar, btn_gravar, btn_compilar, btn_rodar_arquivo, btn_abrir, menu_novo, btn_simular, btn_loop, btn_loop_txt]
     for b in botoes:
         b.configure(state=estado)
 
@@ -437,9 +540,9 @@ def parar_loop():
         executando_loop = False
         executando_loop_txt = False
         root.after(0, lambda: configurar_interface_operacao("normal"))
-        messagebox(title="Loop", message="A sequência em loop foi parada.")
+        messagebox.showinfo(title="Loop", message="A sequência em loop foi parada.")
     else:
-        messagebox(title="Loop", message="Nenhuma sequência em loop está em execução.")
+        messagebox.showwarning(title="Loop", message="Nenhuma sequência em loop está em execução.")
 
 def recurso_caminho(relativo):
     try:
@@ -464,6 +567,7 @@ def exibir_mudanca_slider(tipo_mudanca):
             messagebox(title=resultado[0], message=resultado[1])
 
 def tecla_pressionada(event):
+    """Processa as teclas pressionadas"""
     id_aba = tabControl.get()
     
     if not id_aba:
@@ -473,52 +577,101 @@ def tecla_pressionada(event):
     if not dados:
         return
     
-    if event.keysym == "Right" and dados["tipo"] == "slider":
-        nav.deslocar_servo_direita(id_aba, abas_controle)
-    elif event.keysym == "Left" and dados["tipo"] == "slider":
+    tipo_aba = dados["tipo"]
+    
+    # ===== NAVEGAÇÃO ENTRE SLIDERS =====
+    if event.keysym == "Right":
+        resultado = nav.subir_valor_slider(id_aba, abas_controle)
+        if resultado:
+            messagebox(title=resultado[0], message=resultado[1])
+        
+    
+    elif event.keysym == "Left":
+        resultado = nav.descer_valor_slider(id_aba, abas_controle)
+        if resultado:
+            messagebox(title=resultado[0], message=resultado[1])
+        
+    
+    # ===== CONTROLAR VALOR DO SLIDER SELECIONADO =====
+    elif event.keysym == "Up":
         nav.deslocar_servo_esquerda(id_aba, abas_controle)
-    elif event.keysym == "Up" and dados["tipo"] == "slider":
-        exibir_mudanca_slider(event.keysym)
-    elif event.keysym == "Down" and dados["tipo"] == "slider":
-        exibir_mudanca_slider(event.keysym)
+        
+    
+    elif event.keysym == "Down":
+        nav.deslocar_servo_direita(id_aba, abas_controle)
+    
+    # ===== ATALHOS EXISTENTES =====
     elif event.keysym.upper() == "S" and (event.state & 0x0004):
         salvar_arquivo()
+    
     elif event.keysym.upper() == "G" and (event.state & 0x0004):
         adicionar_passo()
+    
     elif event.keysym.upper() == "R" and (event.state & 0x0004):
         rodar_arquivo()
+    
     elif event.keysym.upper() == "L" and (event.state & 0x0004):
         loop_sequencia_thread()
+    
     elif event.keysym.upper() == "P" and (event.state & 0x0004):
         parar_loop()
+    
     elif event.keysym.upper() == "Q" and (event.state & 0x0004):
         executar_script()
 
 def executar_script():
+    """Gatilha a simulação e execução física do script"""
+    global executando_loop_txt
+    
     id_aba = tabControl.get()
     
     if not id_aba:
-        messagebox(title="Aviso", message="Nenhuma aba selecionada.")
+        messagebox.showwarning(title="Aviso", message="Nenhuma aba selecionada.")
         return
     
     dados = abas_controle.get(id_aba)
     
-    if dados and dados["tipo"] == "texto":
-        conteudo = dados["codigo"].get("1.0", ctk.END)
-        tokens = programa.lexer(conteudo)
-        instrucoes, status = programa.parser(tokens)
+    if dados:
         
-        if status == "Sucesso":
-            threading.Thread(target=simular, args=(instrucoes,), daemon=True).start()
-            status_label.configure(text="Executando")
-        else:
-            status_label.configure(text="Modo: script")
-            messagebox(title="Erro de Sintaxe", message=status)
-    else:
-        messagebox(title="Aviso", message="Selecione uma aba de Editor de Texto para executar o script.")
+        if dados["tipo"] == "texto":
+            # 1. Tenta pegar o código
+            try:
+                conteudo = dados["codigo"].get("1.0", "end-1c")
+            except Exception as e:
+                return
 
-def simular(lista_instrucoes):
-    programa.executar_instrucoes(lista_instrucoes)
+            # 2. Roda o Lexer e Parser
+            tokens = programa.lexer(conteudo)
+            instrucoes, status = programa.parser(tokens)
+
+            if status == "Sucesso":
+                # AQUI É ONDE O MODO MUDA:
+                status_label.configure(text="MODO: EXECUTANDO", text_color="#69FA57")
+                
+                # 3. Dispara a Thread que move o FÍSICO e o 3D
+                # Certifique-se que 'executar_instrucoes' trata o hardware
+                threading.Thread(target=simular, args=(instrucoes,), daemon=True).start()
+            else:
+                status_label.configure(text="MODO: ERRO", text_color="#FF5555")
+                messagebox.showerror(title="Erro de Sintaxe", message=status)
+        else:
+            messagebox.showwarning(title="Aviso", message="Abra um script .txt primeiro.")
+    else:
+        messagebox.showerror(title="Erro Interno", message="Referência da aba perdida.")
+
+def simular(instrucoes):
+    global executando_loop_txt
+    try:
+        # Tente imprimir o tipo das instruções para garantir que chegaram
+        executando_loop_txt = True
+        executar_instrucoes(instrucoes) 
+        
+    except NameError as e:
+        print(f"ERRO DE NOME: A função 'executar_instrucoes' não foi encontrada! {e}")
+    except Exception as e:
+        print(f"ERRO DENTRO DA SIMULAÇÃO: {e}")
+    finally:
+        root.after(0, lambda: status_label.configure(text="Modo: Script", text_color="white"))
 
 def criar_aba_novo(escolha):
     if escolha == "🎮 Instrução Manual (Sliders)":
@@ -559,24 +712,64 @@ def montar_conteudo_aba(aba_frame, titulo, tipo):
         _criar_aba_texto(aba_frame, titulo)
 
 def _criar_aba_slider(aba_frame, titulo):
-    """Cria slider em background"""
+    """Cria slider com visualização 3D"""
+    # Frame principal horizontal
     f_slider = CTkFrame(aba_frame, fg_color=cor_fundo)
     f_slider.pack(fill="both", expand=True, padx=10, pady=10)
-
+    
+    # Frame dos sliders (esquerda)
+    f_sliders = CTkFrame(f_slider, fg_color=cor_fundo, border_color="#808080", 
+                         border_width=1, corner_radius=8)
+    f_sliders.pack(side="left", fill="y", padx=10)
+    
+    # Título
+    CTkLabel(f_sliders, text="Controle do Braço", text_color="white", 
+            fg_color=cor_fundo, font=("Arial", 12, "bold")).pack(pady=5)
+    
+    # Frame interno para os sliders
+    f_sliders_conteudo = CTkFrame(f_sliders, fg_color=cor_fundo)
+    f_sliders_conteudo.pack(fill="both", padx=10, pady=5)
+    
     servos_aba = []
+    sliders_dict = {}
+    
+    # Cria sliders
     for i, nome in enumerate(nomes):
-        novo_servo = comp.Slider(f_slider, nome, i+1, 0, 180)
+        novo_servo = comp.SliderHorizontal(f_sliders_conteudo, nome, i+1, 0, 180)
         servos_aba.append(novo_servo)
-
-    f_preview = CTkFrame(f_slider, fg_color=cor_fundo)
-    f_preview.pack(side="right", fill="both", padx=20, pady=10)
+        sliders_dict[nome] = novo_servo
+    
+    # DESENHO 3D DO BRAÇO
+    desenho_3d = DesenhoBraco3D(f_slider)
+    
+    # Função para atualizar
+    def atualizar_desenho():
+        angulo_tronco = int(sliders_dict["Tronco"].slider.get())
+        angulo_ombro = int(sliders_dict["Ombro"].slider.get())
+        angulo_cotovelo = int(sliders_dict["Cotovelo"].slider.get())
+        angulo_punho_v = int(sliders_dict["Punho V"].slider.get())
+        angulo_punho_r = int(sliders_dict["Punho R"].slider.get())
+        angulo_garra = int(sliders_dict["Garra"].slider.get())
+        
+        desenho_3d.atualizar_angulos(
+            angulo_tronco, angulo_ombro, angulo_cotovelo,
+            angulo_punho_v, angulo_punho_r, angulo_garra
+        )
+        root.after(100, atualizar_desenho)
+    
+    root.after(100, atualizar_desenho)
+    
+    # Preview
+    f_preview = CTkFrame(f_slider, fg_color=cor_fundo, border_color="#808080",
+                        border_width=1, corner_radius=8)
+    f_preview.pack(side="right", fill="both", expand=True, padx=10, pady=10)
     
     CTkLabel(f_preview, text="Sequência Atual:", text_color="white", 
-            fg_color=cor_fundo, font=("Arial", 10)).pack()
+            fg_color=cor_fundo, font=("Arial", 10, "bold")).pack(pady=5)
     
-    txt_preview = CTkTextbox(f_preview, width=300, height=400, state="disabled",
+    txt_preview = CTkTextbox(f_preview, width=25, height=400, state="disabled",
                             text_color="#69FA57", fg_color="#1a1a1a")
-    txt_preview.pack(expand=True, fill="both")
+    txt_preview.pack(fill="both", expand=True, padx=10, pady=10)
     
     abas_controle[titulo] = {
         "tipo": "slider", 
@@ -586,23 +779,50 @@ def _criar_aba_slider(aba_frame, titulo):
     }
 
 def _criar_aba_texto(aba_frame, titulo):
-    """Cria texto em background"""
+    """Cria texto em background com scroll sincronizado"""
     f_editor = CTkFrame(aba_frame, fg_color=cor_fundo)
     f_editor.pack(expand=True, fill="both", padx=20, pady=10)
 
-    linhas_num = CTkTextbox(f_editor, width=50, state="disabled", 
-                           text_color="#69FA57", fg_color="#1a1a1a")
+    # 1. Widget de Linhas (Lado Esquerdo)
+    # Importante: wrap="none" e activate_scrollbars=False
+    linhas_num = CTkTextbox(f_editor, width=45, state="disabled", 
+                            text_color="#69FA57", fg_color="#0a0a0a",
+                            wrap="none", activate_scrollbars=False)
     linhas_num.pack(side="left", fill="y")
 
-    txt_codigo = CTkTextbox(f_editor, height=400, width=500, 
-                           text_color="#69FA57", fg_color="#1a1a1a")
+    # 2. Widget de Código (Centro)
+    txt_codigo = CTkTextbox(f_editor, text_color="#69FA57", fg_color="#1a1a1a",
+                            wrap="none", activate_scrollbars=False)
     txt_codigo.pack(side="left", expand=True, fill="both")
+
+    # 3. A SCROLLBAR MESTRE (Lado Direito)
+    # Ela envia o comando de rolagem para os dois widgets ao mesmo tempo
+    scroll_geral = ctk.CTkScrollbar(f_editor, 
+                                    command=lambda *args: programa.sincronizar_scroll(linhas_num, txt_codigo, *args))
+    scroll_geral.pack(side="right", fill="y")
+
+    # 4. VÍNCULO DE RETORNO (Handshake)
+    # Faz a barra de rolagem se mover quando o usuário usa a rodinha do mouse ou as setas
+    txt_codigo.configure(yscrollcommand=scroll_geral.set)
+    linhas_num.configure(yscrollcommand=scroll_geral.set)
+
+    # --- O SEGREDO DO SINCRONISMO VIA MOUSE ---
+    # Quando rolar o mouse no código, movemos os números também
+    txt_codigo.bind("<MouseWheel>", lambda e: programa.sincronizar_scroll(e, linhas_num, txt_codigo))
+    
+    # Se estiver no Linux (PET AutoNet costuma usar Ubuntu), precisa desses também:
+    txt_codigo.bind("<Button-4>", lambda e: programa.sincronizar_scroll(e, linhas_num, txt_codigo))
+    txt_codigo.bind("<Button-5>", lambda e: programa.sincronizar_scroll(e, linhas_num, txt_codigo))
+
+    # Bind para atualizar números ao digitar
     txt_codigo.bind("<KeyRelease>", lambda e: programa.atualizar_numeracao_linhas(txt_codigo, linhas_num))
     
+    # Adicionamos a referência da scrollbar no dicionário caso precise resetar
     abas_controle[titulo] = {
         "tipo": "texto", 
         "codigo": txt_codigo, 
-        "linha_num": linhas_num
+        "linha_num": linhas_num,
+        "scrollbar": scroll_geral
     }
     
         
@@ -670,6 +890,8 @@ root.tk.call('tk', 'scaling', 1.0)
 root.title("Controle ROBIX - Interface de Controle para Robô de 6 Servos")
 root.geometry("1280x750")
 root.configure(fg_color=cor_fundo)
+# Vincular a tecla ao root
+root.bind("<Key>", tecla_pressionada)
 
 try:
     caminho_logo = recurso_caminho("img/meu_logo.ico")
