@@ -39,8 +39,8 @@ class SliderHorizontal:
         
         # Slider horizontal
         self.slider = CTkSlider(f_controles, from_=from_, to=to, width=100,
-                               orientation="horizontal", 
-                                button_hover_color=("#00ffff"), 
+                               orientation="horizontal", progress_color=("#b3ffff", "#defefe"),
+                                button_color=("#00ffff"),
                                state="disabled")
         self.slider.set(90)
         self.slider.pack(side="left", fill="x", expand=True, padx=5)

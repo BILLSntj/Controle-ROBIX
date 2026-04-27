@@ -33,9 +33,9 @@ class DesenhoBraco3D:
         self.azim = 45
         
         # Limites dos eixos
-        self.xlim = [-12, 12]
-        self.ylim = [-12, 12]
-        self.zlim = [-5, 20]
+        self.xlim = [-200, 200]
+        self.ylim = [-200, 200]
+        self.zlim = [-200, 200]
         
         # Centro para pan
         self.x_center = 0
@@ -45,7 +45,7 @@ class DesenhoBraco3D:
         # Parâmetros
         self.comprimento_segmento = 5
         self.comprimento_garra = 3
-        self.largura_garra = 2
+        self.largura_garra = 30
         
         # Ângulos
         self.angulo_tronco = 0
@@ -75,9 +75,9 @@ class DesenhoBraco3D:
         """Reseta a visualização para padrão"""
         self.elev = 20
         self.azim = 45
-        self.xlim = [-12, 12]
-        self.ylim = [-12, 12]
-        self.zlim = [-5, 20]
+        self.xlim = [-200, 200]
+        self.ylim = [-200, 200]
+        self.zlim = [-200, 200]
         self.x_center = 0
         self.y_center = 0
         self.z_center = 7.5
@@ -202,9 +202,9 @@ class DesenhoBraco3D:
             self.ax.clear()
             
             # Origem
-            origem = np.array([0, 0, 7])
+            origem = np.array([0, 0, 150])
 
-            self._desenhar_segmento(np.array([0, 0, 0]), np.array([0, 0, 7]), "#ff0000")  # Eixo X
+            self._desenhar_segmento(np.array([0, 0, 0]), np.array([0, 0, 150]), "#ff0000")  # Eixo X
             
             # ===== SEGMENTO 1: TRONCO =====
             angulo_tronco_rad = math.radians(self.angulo_tronco)
@@ -213,7 +213,7 @@ class DesenhoBraco3D:
                 math.sin(angulo_tronco_rad),
                 0
             ])
-            pos1 = origem + self.comprimento_segmento * direcao_xy_tronco
+            pos1 = origem + 100 * direcao_xy_tronco
             self._desenhar_segmento(origem, pos1, "#ff6600")
             
             # ===== SEGMENTO 2: OMBRO =====
@@ -224,16 +224,16 @@ class DesenhoBraco3D:
                 math.sin(angulo_ombro_rad),
                 0
             ])
-            pos2 = pos1 + self.comprimento_segmento * direcao_xy_ombro
+            pos2 = pos1 + 95 * direcao_xy_ombro
             self._desenhar_segmento(pos1, pos2, "#00ff00")
             
             # ===== SEGMENTO 3: COTOVELO =====
             angulo_cotovelo_rad = math.radians(self.angulo_cotovelo) - math.radians(90)
             direcao_xy_cotovelo = direcao_xy_ombro
             pos3 = pos2 + np.array([
-                self.comprimento_segmento * math.cos(angulo_cotovelo_rad) * direcao_xy_cotovelo[0],
-                self.comprimento_segmento * math.cos(angulo_cotovelo_rad) * direcao_xy_cotovelo[1],
-                self.comprimento_segmento * math.sin(angulo_cotovelo_rad)
+                60 * math.cos(angulo_cotovelo_rad) * direcao_xy_cotovelo[0],
+                60 * math.cos(angulo_cotovelo_rad) * direcao_xy_cotovelo[1],
+                60 * math.sin(angulo_cotovelo_rad)
             ])
             self._desenhar_segmento(pos2, pos3, "#ffff00")
             
@@ -241,9 +241,9 @@ class DesenhoBraco3D:
             angulo_punho_v_rad = math.radians(self.angulo_punho_v) - math.radians(90)
             direcao_xy_punho_v = direcao_xy_cotovelo
             pos_pv = pos3 + np.array([
-                self.comprimento_segmento * 0.7 * math.cos(angulo_punho_v_rad) * direcao_xy_punho_v[0],
-                self.comprimento_segmento * 0.7 * math.cos(angulo_punho_v_rad) * direcao_xy_punho_v[1],
-                self.comprimento_segmento * 0.7 * math.sin(angulo_punho_v_rad)
+                55 * 0.7 * math.cos(angulo_punho_v_rad) * direcao_xy_punho_v[0],
+                55 * 0.7 * math.cos(angulo_punho_v_rad) * direcao_xy_punho_v[1],
+                55 * 0.7 * math.sin(angulo_punho_v_rad)
             ])
             self._desenhar_segmento(pos3, pos_pv, "#ff6600")
             
@@ -263,7 +263,7 @@ class DesenhoBraco3D:
             dedo1_x = garra_base[0] + offset_dedo1 * math.cos(angulo_pr_rad)
             dedo1_y = garra_base[1] + offset_dedo1 * math.sin(angulo_pr_rad)
             dedo1_base = np.array([dedo1_x, dedo1_y, garra_base[2]])
-            dedo1_ponta = dedo1_base + self.comprimento_garra * direcao_punho_v
+            dedo1_ponta = dedo1_base + 56 * direcao_punho_v
             
             self._desenhar_segmento(garra_base, dedo1_base, "#ffaa00")
             self._desenhar_segmento(dedo1_base, dedo1_ponta, "#00ffff")
@@ -273,7 +273,7 @@ class DesenhoBraco3D:
             dedo2_x = garra_base[0] + offset_dedo2 * math.cos(angulo_pr_rad)
             dedo2_y = garra_base[1] + offset_dedo2 * math.sin(angulo_pr_rad)
             dedo2_base = np.array([dedo2_x, dedo2_y, garra_base[2]])
-            dedo2_ponta = dedo2_base + self.comprimento_garra * direcao_punho_v
+            dedo2_ponta = dedo2_base + 56 * direcao_punho_v
             
             self._desenhar_segmento(garra_base, dedo2_base, "#ffaa00")
             self._desenhar_segmento(dedo2_base, dedo2_ponta, "#00ffff")

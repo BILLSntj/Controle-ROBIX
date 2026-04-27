@@ -24,6 +24,7 @@ ultimo_tipo_aba = None
 
 servos = []
 nomes = ["Tronco", "Ombro", "Cotovelo", "Punho V", "Punho R", "Garra"]
+estado_real_servos = {1: 90, 2: 90, 3: 90, 4: 90, 5: 90, 6: 90}
 
 
 # ========== Página Configurações ==========
@@ -124,19 +125,23 @@ def adicionar_passo():
 def formata_dados_log(widget_alvo, valores_servos):
     try:
         texto_acumulado = ""
+        
+        # Percorre cada servo que foi alterado
         for id_servo, angulo in valores_servos.items():
+            # Adiciona o comando de movimento
             texto_acumulado += f"move({id_servo}, {int(angulo)})\n"
+            # ADICIONA O SLEEP LOGO APÓS CADA MOVE INDIVIDUAL
+            texto_acumulado += "sleep(1.0)\n" 
         
         if texto_acumulado:
-            texto_acumulado += "sleep(1.0)\n" # Espera após os movimentos do clique
-            
-            # Função interna para injetar na UI com segurança
+            # Função interna para injetar na UI de forma thread-safe
             def atualizar_ui():
                 widget_alvo.configure(state="normal")
                 widget_alvo.insert(ctk.END, texto_acumulado)
                 widget_alvo.see(ctk.END)
                 widget_alvo.configure(state="disabled")
             
+            # Agenda a atualização na thread principal do CustomTkinter
             root.after(0, atualizar_ui)
 
     except Exception as e:
@@ -149,6 +154,8 @@ def escrever_preview(widget_alvo, comando_texto):
     widget_alvo.configure(state="disabled")
 
 def disparar_gravacao_log():
+    global estado_real_servos # Acessa a memória global do robô
+    
     id_aba_selecionada = tabControl.get()
     dados = abas_controle.get(id_aba_selecionada)
     
@@ -159,33 +166,28 @@ def disparar_gravacao_log():
             chaves = list(manarq.Sequencia_temporaria.keys())
             if len(chaves) < 1: return
             
-            # 1. Pega o passo que acabamos de gravar
             ultimo_passo_nome = chaves[-1]
             valores_atuais = manarq.Sequencia_temporaria[ultimo_passo_nome]
             
-            # 2. Lógica Diferencial: Se houver um passo anterior, comparamos
+            # DICIONÁRIO FILTRADO: Só o que é DIFERENTE do estado real
             valores_para_log = {}
             
-            if len(chaves) > 1:
-                penultimo_passo_nome = chaves[-2]
-                valores_anteriores = manarq.Sequencia_temporaria[penultimo_passo_nome]
-                
-                for id_servo, angulo in valores_atuais.items():
-                    # SÓ ADICIONA SE O VALOR FOR DIFERENTE DO ANTERIOR
-                    if angulo != valores_anteriores.get(id_servo):
-                        valores_para_log[id_servo] = angulo
-            else:
-                # Se for o primeiro passo da história, grava todos (ponto de partida)
-                valores_para_log = valores_atuais
+            for id_servo, angulo in valores_atuais.items():
+                # Comparação rigorosa: O valor atual é diferente do que o robô já "sabe"?
+                if int(angulo) != estado_real_servos.get(id_servo):
+                    valores_para_log[id_servo] = angulo
+                    # ATUALIZA O ESTADO: Agora o robô "sabe" que está nessa nova posição
+                    estado_real_servos[id_servo] = int(angulo)
 
-            # 3. Só dispara a thread se algo realmente mudou
+            # 3. Só escreve no log se houve alteração real
             if valores_para_log:
                 t = threading.Thread(target=formata_dados_log, 
                                      args=(widget_alvo, valores_para_log), 
                                      daemon=True)
                 t.start()
             else:
-                print("Nenhuma alteração detectada nos servos. Log ignorado.")
+                # Se o aluno do PET clicar em gravar sem mexer nada, o log ignora
+                print("LOG: Nenhum servo foi alterado. Comando ignorado para manter o script limpo.")
 
         except Exception as e:
             print(f"Erro ao processar diferencial de log: {e}")
@@ -399,17 +401,8 @@ def loop_sequencia_txt(lista_instrucoes):
         print(f"Erro no loop: {e}")
     finally:
         executando_loop_txt = False
-        root.after(0, lambda: configurar_botoes_interface("normal"))
-        id_aba = tabControl.get()
-        if id_aba:
-            dados = abas_controle.get(id_aba)
-            if dados:
-                if dados["tipo"] == "texto":
-                    status_label.configure(text=Status_script)
-                elif dados["tipo"] == "slider":
-                    status_label.configure(text=Status_slider)
-            else:
-                status_label.configure(text="")
+        # Garante que os botões de 'Gravar' não voltem se for aba de texto
+        root.after(0, restaurar_interface_pos_loop)
 
 def executar_instrucoes(lista_instrucoes):
     global executando_loop_txt
@@ -511,17 +504,8 @@ def loop_sequencia():
     
     finally:
         executando_loop = False
-        root.after(0, lambda: configurar_interface_operacao("normal"))
-        id_aba = tabControl.get()
-        if id_aba:
-            dados = abas_controle.get(id_aba)
-            if dados:
-                if dados["tipo"] == "texto":
-                    status_label.configure(text=Status_script)
-                elif dados["tipo"] == "slider":
-                    status_label.configure(text=Status_slider)
-            else:
-                status_label.configure(text="")
+        # O SEGREDO: Agendar a restauração na thread principal
+        root.after(0, restaurar_interface_pos_loop)
 
 def configurar_interface_operacao(estado):
     botoes = [btn_salvar, btn_gravar, btn_rodar_arquivo, btn_loop, 
@@ -537,13 +521,16 @@ def parar_loop():
     global executando_loop, executando_loop_txt
     
     if executando_loop or executando_loop_txt:
+        # Apenas desliga as flags, o 'finally' das threads cuidará do resto
         executando_loop = False
         executando_loop_txt = False
-        root.after(0, lambda: configurar_interface_operacao("normal"))
-        messagebox.showinfo(title="Loop", message="A sequência em loop foi parada.")
+        
+        # Opcional: Feedback imediato na UI
+        status_label.configure(text="MODO: PARANDO...", text_color="yellow")
+        messagebox.showinfo(title="Loop", message="O comando de parada foi enviado.")
     else:
         messagebox.showwarning(title="Loop", message="Nenhuma sequência em loop está em execução.")
-
+        
 def recurso_caminho(relativo):
     try:
         base = sys._MEIPASS
@@ -607,6 +594,9 @@ def tecla_pressionada(event):
     elif event.keysym.upper() == "G" and (event.state & 0x0004):
         adicionar_passo()
     
+    elif event.keysym.upper() == "O" and (event.state & 0x0004):
+        exibir_abrir_arquivo()
+    
     elif event.keysym.upper() == "R" and (event.state & 0x0004):
         rodar_arquivo()
     
@@ -618,6 +608,16 @@ def tecla_pressionada(event):
     
     elif event.keysym.upper() == "Q" and (event.state & 0x0004):
         executar_script()
+
+    elif event.keysym == "F9":
+        print("Atalho F9: Iniciando Loop Script")
+        loop_sequencia_txt_thread()
+    
+    elif event.keysym == "F10":
+        acao_compilar()
+
+    elif (event.state & 0x0004) and (event.state & 0x0001) and event.keysym.upper() == "C":
+        converter_slider_txt()
 
 def executar_script():
     """Gatilha a simulação e execução física do script"""
@@ -693,6 +693,8 @@ def adicionar_aba(tipo):
     # 1. CRIA ABA VAZIA
     aba_frame = tabControl.add(titulo)
     aba_frame.configure(fg_color=cor_fundo)
+
+    gerenciar_botao_fechar()
     
     # 2. ATIVA IMEDIATAMENTE (sem conteúdo ainda)
     tabControl.set(titulo)
@@ -703,6 +705,33 @@ def adicionar_aba(tipo):
     
     # 4. ATUALIZA BOTÕES
     root.after(210, lambda: configurar_botoes_por_tipo(tipo))
+
+def fechar_aba_ativa():
+    """Fecha a aba selecionada e limpa os dados do sistema"""
+    id_aba = tabControl.get()
+    
+    if not id_aba:
+        return
+
+    # No 9º semestre, segurança é prioridade: confirma antes de deletar o script
+    if messagebox.askyesno("ROBIX", f"Deseja fechar a aba '{id_aba}'?"):
+        try:
+            # 1. Remove visualmente
+            tabControl.delete(id_aba)
+            
+            # 2. Remove do dicionário de controle para liberar memória
+            if id_aba in abas_controle:
+                del abas_controle[id_aba]
+            
+            # 3. Atualiza o status e os botões se for a última aba
+            if not tabControl.get():
+                status_label.configure(text=Status_sem_aba)
+                configurar_botoes_por_tipo(None)
+                btn_x_fechar.place_forget() # Esconde o botão se não houver abas
+            else:
+                ao_mudar_aba()
+        except Exception as e:
+            print(f"Erro ao fechar aba: {e}")
 
 def montar_conteudo_aba(aba_frame, titulo, tipo):
     """Monta conteúdo depois que a aba já está visível"""
@@ -850,34 +879,56 @@ def ao_mudar_aba():
         # Agendamos para depois que a aba terminar de renderizar
         root.after_idle(lambda: configurar_botoes_por_tipo(tipo_atual))
 
+def restaurar_interface_pos_loop():
+    """Garante que a interface volte ao estado correto após qualquer loop"""
+    # 1. Reativa o menu Novo e o botão de fechar aba
+    menu_novo.configure(state="normal")
+    gerenciar_botao_fechar()
+    
+    # 2. Identifica a aba atual e aplica o filtro de botões correto
+    id_aba = tabControl.get()
+    if id_aba:
+        dados = abas_controle.get(id_aba)
+        if dados:
+            # Chama a função que já sabe o que desativar em cada modo
+            configurar_botoes_por_tipo(dados["tipo"])
+    else:
+        # Se fecharam todas as abas durante o loop, reseta tudo
+        configurar_botoes_interface("normal")
+        status_label.configure(text=Status_sem_aba)
+
 def configurar_botoes_por_tipo(tipo):
-    """
-    Atualiza os estados da Toolbar sem causar flicker usando require_redraw=False
-    """
     if tipo == "texto":
         config = [
-            (btn_gravar, "disabled"), (btn_rodar_arquivo, "disabled"),
-            (btn_loop, "disabled"), (btn_converter_txt_slider, "disabled"),
-            (btn_abrir, "normal"), (btn_loop_txt, "normal"), (btn_simular, "normal"),
-            (btn_salvar, "normal"), (btn_compilar, "normal")
+            (btn_gravar, "disabled"),        # BLOQUEADO
+            (btn_rodar_arquivo, "disabled"), # BLOQUEADO
+            (btn_loop, "disabled"),          # BLOQUEADO (Play do manual)
+            (btn_converter_txt_slider, "disabled"),
+            (btn_abrir, "normal"), 
+            (btn_loop_txt, "normal"),        # LIBERADO (Play do script)
+            (btn_simular, "normal"),
+            (btn_salvar, "normal"), 
+            (btn_compilar, "normal")
         ]
     else:
+        # Lógica para Sliders (Manual)
         config = [
-            (btn_gravar, "normal"), (btn_rodar_arquivo, "normal"),
-            (btn_loop, "normal"), (btn_converter_txt_slider, "normal"), 
-            (btn_loop_txt, "disabled"), (btn_simular, "disabled"),
-            (btn_salvar, "normal"), (btn_compilar, "disabled")
+            (btn_gravar, "normal"), 
+            (btn_rodar_arquivo, "normal"),
+            (btn_loop, "normal"), 
+            (btn_converter_txt_slider, "normal"), 
+            (btn_loop_txt, "disabled"), 
+            (btn_simular, "disabled"),
+            (btn_salvar, "normal"), 
+            (btn_compilar, "disabled")
         ]
-
+    
+    menu_novo.configure(state="normal", require_redraw=False)
     for botao, estado in config:
         try:
-            if botao.cget("state") != estado:
-                # Mudança lógica sem aviso imediato ao motor gráfico
-                botao.configure(state=estado, require_redraw=False)
+            botao.configure(state=estado, require_redraw=False)
         except:
             continue
-    
-    # Única chamada de atualização para a janela toda
     root.update_idletasks()
 
 # ========== Configuração da Janela ==========
@@ -953,15 +1004,25 @@ def criar_botao(texto, coluna, comando):
     return btn
 
 btn_salvar = criar_botao("Salvar", 1, salvar_arquivo)
+comp.ToolTip(btn_salvar, "CTRL+S")
 btn_abrir = criar_botao("Abrir", 2, exibir_abrir_arquivo)
+comp.ToolTip(btn_abrir, "CTRL+O")
 btn_compilar = criar_botao("Compilar", 3, acao_compilar)
+comp.ToolTip(btn_compilar, "F10")
 btn_simular = criar_botao("Simular", 4, executar_script)
+comp.ToolTip(btn_simular, "CTRL+Q")
 btn_loop_txt = criar_botao("Loop Txt", 5, loop_sequencia_txt_thread)
+comp.ToolTip(btn_loop_txt, "F9")
 btn_gravar = criar_botao("Gravar", 6, adicionar_passo)
+comp.ToolTip(btn_gravar, "CTRL+G")
 btn_converter_txt_slider = criar_botao("Converter", 7, converter_slider_txt)
+comp.ToolTip(btn_converter_txt_slider, "CTRL+SHIFT+C")
 btn_rodar_arquivo = criar_botao("Rodar", 8, rodar_arquivo)
+comp.ToolTip(btn_rodar_arquivo, "CTRL+R")
 btn_loop = criar_botao("Play", 9, loop_sequencia_thread)
+comp.ToolTip(btn_loop, "CTRL+L")
 btn_parar = criar_botao("Stop", 10, parar_loop)
+comp.ToolTip(btn_parar, "CTRL+P")
 
 # Frame de Abas
 frame_servo = CTkFrame(root, fg_color="transparent")
@@ -976,6 +1037,19 @@ tabControl = CTkTabview(frame_servo, fg_color=cor_fundo,
 tabControl.pack(fill="both", expand=True)
 
 abas_controle = {}
+
+btn_x_fechar = CTkButton(tabControl, text="×", width=22, height=22,
+                         fg_color="transparent", hover_color="#ff4444",
+                         text_color="gray", font=("Arial", 16, "bold"),
+                         corner_radius=4, command=fechar_aba_ativa)
+
+# Função para garantir que o botão só apareça quando houver abas
+def gerenciar_botao_fechar():
+    if tabControl.get():
+        # relx=1.0 encosta na direita, x=-35 dá o recuo profissional
+        btn_x_fechar.place(relx=1.0, x=-35, y=6)
+    else:
+        btn_x_fechar.place_forget()
 
 atualizar_portas()
 

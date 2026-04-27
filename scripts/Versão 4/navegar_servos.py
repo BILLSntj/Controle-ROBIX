@@ -28,12 +28,12 @@ def _atualizar_highlight_slider(id_aba, aba_controle, id_slider):
         if i + 1 == id_slider:
             # Efeito glow: borda grossa e cor mais vibrante
             servos[i].frame_slider.configure(
-                border_color="#ffff00",
+                border_color="#00ffff",
                 border_width=3
             )
             # Aumenta ligeiramente a opacidade do elemento
             servos[i].label.configure(text_color="#ffffff")
-            servos[i].label_valor.configure(text_color="#ffff00")
+            servos[i].label_valor.configure(text_color="#6af3f3")
         else:
             # Remove o destaque dos outros
             servos[i].frame_slider.configure(
